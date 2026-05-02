@@ -1,0 +1,173 @@
+-- JavaScript helper imported from includes/haversine.js
+js {
+  const { haversineDistanceMiles } = require("includes/haversine");
+}
+
+config {
+  type: "table",
+  schema: "thelook_dataform",
+  name: "fct_customer_features",
+  description: "Customer-grain RFM + logistics + behavioral feature table. Single source of truth for BigQuery ML K-Means training. One row per customer with >= 2 completed orders.",
+  tags: ["mart", "ml_features"],
+  bigquery: {
+    partitionBy: "DATE(cohort_date)",
+    clusterBy:   ["country", "age_bucket"]
+  },
+  columns: {
+    user_id:                    "Customer PK.",
+    country:                    "Customer country.",
+    state:                      "Customer state/province.",
+    age:                        "Customer age in years.",
+    age_bucket:                 "Ordinal age cohort.",
+    gender:                     "Customer gender.",
+
+    -- RFM core features
+    recency_days:               "Days since the customer's most recent completed order (lower = more recent).",
+    frequency:                  "Total count of completed orders placed by this customer.",
+    monetary_total_usd:         "Cumulative spend across all completed orders (USD).",
+    avg_order_value_usd:        "Mean revenue per order (monetary_total / frequency).",
+
+    -- Return behavior
+    total_items_purchased:      "Total line items purchased.",
+    total_items_returned:       "Total line items returned.",
+    return_rate:                "Fraction of purchased items that were returned (0.0–1.0).",
+
+    -- Logistics / supply chain features
+    avg_prep_time_hours:        "Mean hours from order placement to warehouse dispatch.",
+    avg_transit_time_hours:     "Mean hours from dispatch to customer delivery.",
+    avg_distance_to_nearest_dc_miles: "Mean Haversine distance (miles) from customer coordinates to the fulfilling DC across all orders.",
+
+    -- Product mix features
+    unique_categories_purchased: "Count of distinct product categories in purchase history.",
+    dominant_category:           "Most frequently purchased product category.",
+    dominant_department:         "Most frequently purchased department (Men/Women/Kids).",
+    avg_item_gross_margin_pct:   "Mean gross margin across all purchased items — indicates premium vs. discount buyer.",
+
+    -- Clickstream behavioral features
+    total_sessions:             "Total browse sessions attributed to this user.",
+    session_conversion_rate:    "Purchase events / total sessions (browse-to-buy efficiency).",
+    cancel_rate:                "Cancel events / total events (cart abandonment propensity).",
+    dominant_traffic_source:    "Primary acquisition channel.",
+
+    cohort_date:                "Date this feature snapshot was computed (today's date)."
+  },
+  assertions: {
+    nonNull:   ["user_id", "recency_days", "frequency", "monetary_total_usd"],
+    rowConditions: [
+      "recency_days      >= 0",
+      "frequency         >= 1",
+      "monetary_total_usd > 0",
+      "return_rate BETWEEN 0 AND 1"
+    ]
+  }
+}
+
+WITH order_metrics AS (
+  -- Aggregate order-grain facts to customer grain
+  SELECT
+    user_id,
+    COUNT(DISTINCT order_id)                            AS frequency,
+    SUM(sale_price)                                     AS monetary_total_usd,
+    AVG(sale_price)                                     AS avg_item_sale_price,
+    DATE_DIFF(CURRENT_DATE(), MAX(DATE(order_created_at)), DAY) AS recency_days,
+    COUNT(order_item_id)                                AS total_items_purchased,
+    COUNTIF(is_item_returned)                           AS total_items_returned,
+    AVG(CASE WHEN prep_time_hours    > 0 THEN prep_time_hours    END) AS avg_prep_time_hours,
+    AVG(CASE WHEN transit_time_hours > 0 THEN transit_time_hours END) AS avg_transit_time_hours,
+    AVG(gross_margin_pct)                               AS avg_item_gross_margin_pct,
+    COUNT(DISTINCT product_category)                    AS unique_categories_purchased
+  FROM ${ref("int_customer_order_facts")}
+  WHERE order_status_category IN ('completed', 'returned')
+  GROUP BY user_id
+  HAVING COUNT(DISTINCT order_id) >= CAST(${dataform.projectConfig.vars.min_orders_threshold} AS INT64)
+),
+
+dominant_category AS (
+  SELECT
+    user_id,
+    ARRAY_AGG(product_category ORDER BY cat_cnt DESC LIMIT 1)[OFFSET(0)] AS dominant_category
+  FROM (
+    SELECT user_id, product_category, COUNT(*) AS cat_cnt
+    FROM ${ref("int_customer_order_facts")}
+    WHERE product_category IS NOT NULL
+    GROUP BY user_id, product_category
+  )
+  GROUP BY user_id
+),
+
+dominant_department AS (
+  SELECT
+    user_id,
+    ARRAY_AGG(product_department ORDER BY dept_cnt DESC LIMIT 1)[OFFSET(0)] AS dominant_department
+  FROM (
+    SELECT user_id, product_department, COUNT(*) AS dept_cnt
+    FROM ${ref("int_customer_order_facts")}
+    WHERE product_department IS NOT NULL
+    GROUP BY user_id, product_department
+  )
+  GROUP BY user_id
+),
+
+avg_dc_distance AS (
+  -- Haversine distance between customer shipping coords and fulfilling DC coords,
+  -- averaged across all orders to capture the customer's supply chain cost profile.
+  SELECT
+    cof.user_id,
+    AVG(
+      ${haversineDistanceMiles("u.latitude", "u.longitude", "cof.dc_latitude", "cof.dc_longitude")}
+    ) AS avg_distance_to_nearest_dc_miles
+  FROM ${ref("int_customer_order_facts")} AS cof
+  INNER JOIN ${ref("stg_users")}           AS u
+    ON cof.user_id = u.user_id
+  WHERE
+    cof.dc_latitude  IS NOT NULL
+    AND cof.dc_longitude IS NOT NULL
+    AND u.latitude       IS NOT NULL
+    AND u.longitude      IS NOT NULL
+  GROUP BY cof.user_id
+)
+
+SELECT
+  u.user_id,
+  u.country,
+  u.state,
+  u.age,
+  u.age_bucket,
+  u.gender,
+
+  -- RFM
+  om.recency_days,
+  om.frequency,
+  om.monetary_total_usd,
+  SAFE_DIVIDE(om.monetary_total_usd, om.frequency)     AS avg_order_value_usd,
+
+  -- Returns
+  om.total_items_purchased,
+  om.total_items_returned,
+  SAFE_DIVIDE(om.total_items_returned, om.total_items_purchased) AS return_rate,
+
+  -- Logistics timing
+  om.avg_prep_time_hours,
+  om.avg_transit_time_hours,
+  dc_dist.avg_distance_to_nearest_dc_miles,
+
+  -- Product mix
+  om.unique_categories_purchased,
+  dom_cat.dominant_category,
+  dom_dept.dominant_department,
+  om.avg_item_gross_margin_pct,
+
+  -- Behavioral / clickstream
+  COALESCE(sess.total_sessions,          0)            AS total_sessions,
+  COALESCE(sess.session_conversion_rate, 0.0)          AS session_conversion_rate,
+  COALESCE(sess.cancel_rate,             0.0)          AS cancel_rate,
+  sess.dominant_traffic_source,
+
+  CURRENT_DATE()                                        AS cohort_date
+
+FROM ${ref("stg_users")}         AS u
+INNER JOIN order_metrics          AS om       ON u.user_id = om.user_id
+LEFT JOIN  avg_dc_distance        AS dc_dist  ON u.user_id = dc_dist.user_id
+LEFT JOIN  dominant_category      AS dom_cat  ON u.user_id = dom_cat.user_id
+LEFT JOIN  dominant_department    AS dom_dept ON u.user_id = dom_dept.user_id
+LEFT JOIN  ${ref("int_customer_session_facts")} AS sess ON u.user_id = sess.user_id

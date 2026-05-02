@@ -1,0 +1,10 @@
+defaultProject: your-gcp-project-id
+defaultLocation: US
+defaultDataset: thelook_dataform
+defaultAssertionDataset: thelook_dataform_assertions
+
+vars:
+  execution_date: "CURRENT_DATE()"
+  lookback_days: "365"
+  clustering_k: "5"
+  min_orders_threshold: "2"

@@ -1,0 +1,25 @@
+config {
+  type: "view",
+  schema: "thelook_staging",
+  name: "stg_distribution_centers",
+  description: "Distribution center reference data with typed geographic coordinates.",
+  tags: ["staging", "logistics"],
+  columns: {
+    dc_id:       "Unique distribution center identifier.",
+    dc_name:     "Human-readable DC name (e.g., 'Memphis TN').",
+    dc_latitude:  "DC latitude in decimal degrees.",
+    dc_longitude: "DC longitude in decimal degrees."
+  }
+}
+
+SELECT
+  id                           AS dc_id,
+  name                         AS dc_name,
+  CAST(latitude  AS FLOAT64)   AS dc_latitude,
+  CAST(longitude AS FLOAT64)   AS dc_longitude
+
+FROM ${ref("distribution_centers")}
+WHERE
+  id        IS NOT NULL
+  AND latitude  IS NOT NULL
+  AND longitude IS NOT NULL

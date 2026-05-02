@@ -1,0 +1,54 @@
+config {
+  type: "view",
+  schema: "thelook_staging",
+  name: "stg_orders",
+  description: "Cleaned order headers. Derives order_status_category to bucket granular statuses into analytical groups.",
+  tags: ["staging", "orders"],
+  columns: {
+    order_id:              "Unique order identifier.",
+    user_id:               "FK to stg_users.user_id.",
+    status:                "Raw order status from source system.",
+    order_status_category: "Simplified lifecycle bucket: completed | returned | in_progress | cancelled.",
+    num_of_item:           "Count of distinct line items in the order.",
+    created_at:            "UTC timestamp the order was placed.",
+    shipped_at:            "UTC timestamp the order left the warehouse.",
+    delivered_at:          "UTC timestamp the order arrived at the destination.",
+    returned_at:           "UTC timestamp the return was initiated (NULL if not returned).",
+    is_returned:           "Boolean flag: TRUE if the order has a return event.",
+    prep_time_hours:       "Hours elapsed between order placement and shipment departure.",
+    transit_time_hours:    "Hours elapsed between shipment departure and delivery confirmation.",
+    order_year:            "Calendar year extracted from created_at for time-series partitioning.",
+    order_month:           "Calendar month (1-12) extracted from created_at."
+  }
+}
+
+SELECT
+  order_id,
+  user_id,
+  status,
+  CASE
+    WHEN status IN ('Complete', 'Shipped')    THEN 'completed'
+    WHEN status = 'Returned'                  THEN 'returned'
+    WHEN status IN ('Processing', 'Pending')  THEN 'in_progress'
+    WHEN status = 'Cancelled'                 THEN 'cancelled'
+    ELSE                                           'other'
+  END                                              AS order_status_category,
+  num_of_item,
+  created_at,
+  shipped_at,
+  delivered_at,
+  returned_at,
+  returned_at IS NOT NULL                          AS is_returned,
+
+  -- Operational timing metrics
+  TIMESTAMP_DIFF(shipped_at,   created_at,  HOUR)  AS prep_time_hours,
+  TIMESTAMP_DIFF(delivered_at, shipped_at,  HOUR)  AS transit_time_hours,
+
+  EXTRACT(YEAR  FROM created_at)                   AS order_year,
+  EXTRACT(MONTH FROM created_at)                   AS order_month
+
+FROM ${ref("orders")}
+WHERE
+  order_id IS NOT NULL
+  AND user_id  IS NOT NULL
+  AND created_at IS NOT NULL

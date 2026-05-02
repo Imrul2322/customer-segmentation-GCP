@@ -1,0 +1,43 @@
+config {
+  type: "view",
+  schema: "thelook_staging",
+  name: "stg_inventory_items",
+  description: "Inventory records enriched with cost-based margin calculations and DC foreign key.",
+  tags: ["staging", "inventory"],
+  columns: {
+    inventory_item_id:           "Unique inventory unit identifier.",
+    product_id:                  "FK to products.id.",
+    product_distribution_center_id: "FK to stg_distribution_centers.dc_id — the DC that stocked this unit.",
+    product_category:            "Top-level product category (e.g., Tops, Pants, Accessories).",
+    product_brand:               "Brand name for brand-level cohort analysis.",
+    product_department:          "Men / Women / Kids department.",
+    cost:                        "Unit procurement cost (USD).",
+    product_retail_price:        "Manufacturer suggested retail price (USD).",
+    gross_margin_pct:            "Theoretical margin: (retail - cost) / retail * 100.",
+    created_at:                  "Timestamp the item entered inventory.",
+    sold_at:                     "Timestamp the item was sold (NULL if still in stock)."
+  }
+}
+
+SELECT
+  id                                            AS inventory_item_id,
+  product_id,
+  product_distribution_center_id,
+  product_category,
+  product_brand,
+  product_department,
+  CAST(cost AS FLOAT64)                         AS cost,
+  CAST(product_retail_price AS FLOAT64)         AS product_retail_price,
+  SAFE_DIVIDE(
+    product_retail_price - cost,
+    product_retail_price
+  ) * 100                                       AS gross_margin_pct,
+  created_at,
+  sold_at
+
+FROM ${ref("inventory_items")}
+WHERE
+  id IS NOT NULL
+  AND product_distribution_center_id IS NOT NULL
+  AND cost > 0
+  AND product_retail_price > 0

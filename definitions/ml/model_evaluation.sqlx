@@ -1,0 +1,20 @@
+config {
+  type: "view",
+  schema: "thelook_dataform",
+  name: "model_evaluation",
+  description: "Elbow-method evaluation view. Surfaces BigQuery's built-in Davies-Bouldin index and within-cluster variance per training run to support hyperparameter selection for k.",
+  tags: ["ml", "evaluation"],
+  dependencies: ["customer_segmentation_model"]
+}
+
+-- Davies-Bouldin index: lower = better cluster separation.
+-- Within-cluster sum of squares (loss): use across runs with k=3..7 to plot elbow.
+-- Run this view after each re-train to track model quality over time.
+SELECT
+  davies_bouldin_index,
+  mean_squared_distance   AS within_cluster_sum_squares,
+  CURRENT_TIMESTAMP()     AS evaluated_at
+FROM
+  ML.EVALUATE(
+    MODEL `${database()}.thelook_dataform.customer_segmentation_kmeans`
+  )

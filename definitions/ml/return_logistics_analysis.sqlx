@@ -1,0 +1,58 @@
+config {
+  type: "view",
+  schema: "thelook_dataform",
+  name: "return_logistics_analysis",
+  description: "Supply chain diagnostic view — joins cluster assignments to the order-item grain to isolate return rate by cluster, product category, DC, and geography. Feeds operations team dashboards for sizing/fulfillment root-cause analysis.",
+  tags: ["ml", "logistics", "reporting"],
+  dependencies: ["customer_segment_predictions"]
+}
+
+SELECT
+  pred.centroid_id,
+  prof.persona_label,
+  cof.product_category,
+  cof.product_department,
+  cof.product_brand,
+  cof.dc_name,
+  u.country,
+  u.state,
+
+  COUNT(cof.order_item_id)                             AS total_items,
+  COUNTIF(cof.is_item_returned)                        AS returned_items,
+  ROUND(
+    SAFE_DIVIDE(COUNTIF(cof.is_item_returned), COUNT(cof.order_item_id)) * 100,
+    2
+  )                                                    AS return_rate_pct,
+  ROUND(SUM(cof.sale_price), 2)                        AS gross_revenue_usd,
+  ROUND(SUM(CASE WHEN cof.is_item_returned THEN cof.sale_price ELSE 0 END), 2) AS returned_revenue_usd,
+  ROUND(AVG(cof.avg_prep_time_hours),    1)            AS avg_prep_time_hours,
+  ROUND(AVG(cof.avg_transit_time_hours), 1)            AS avg_transit_time_hours,
+  ROUND(AVG(
+    ${
+      (function() {
+        const { haversineDistanceMiles } = require("includes/haversine");
+        return haversineDistanceMiles("u.latitude", "u.longitude", "cof.dc_latitude", "cof.dc_longitude");
+      })()
+    }
+  ), 0)                                                AS avg_dc_distance_miles
+
+FROM ${ref("customer_segment_predictions")}          AS pred
+INNER JOIN ${ref("int_customer_order_facts")}        AS cof  ON pred.user_id = cof.user_id
+INNER JOIN ${ref("stg_users")}                       AS u    ON pred.user_id = u.user_id
+LEFT JOIN  ${ref("segment_persona_profiles")}        AS prof ON pred.centroid_id = prof.centroid_id
+WHERE
+  cof.order_status_category IN ('completed', 'returned')
+  AND cof.dc_latitude  IS NOT NULL
+  AND cof.dc_longitude IS NOT NULL
+
+GROUP BY
+  pred.centroid_id,
+  prof.persona_label,
+  cof.product_category,
+  cof.product_department,
+  cof.product_brand,
+  cof.dc_name,
+  u.country,
+  u.state
+
+ORDER BY return_rate_pct DESC

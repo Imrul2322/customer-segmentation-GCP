@@ -1,0 +1,75 @@
+config {
+  type: "view",
+  schema: "thelook_dataform",
+  name: "segment_persona_profiles",
+  description: "Business-readable cluster summary. Aggregates key metrics per centroid to support persona naming and campaign strategy. Feed this view into Looker Studio or Tableau for executive reporting.",
+  tags: ["ml", "reporting"],
+  dependencies: ["customer_segment_predictions"]
+}
+
+-- Persona naming logic: centroid IDs are stable across re-trains only when
+-- KMEANS_INIT_METHOD = 'KMEANS++' and the dataset distribution is stable.
+-- After significant data drift, re-evaluate centroid assignments against
+-- these aggregate profiles and update the persona label CASE statement below.
+
+WITH cluster_stats AS (
+  SELECT
+    centroid_id,
+    COUNT(*)                              AS customer_count,
+    ROUND(AVG(recency_days),         1)   AS avg_recency_days,
+    ROUND(AVG(frequency),            1)   AS avg_order_frequency,
+    ROUND(AVG(monetary_total_usd),   2)   AS avg_lifetime_value_usd,
+    ROUND(AVG(avg_order_value_usd),  2)   AS avg_order_value_usd,
+    ROUND(AVG(return_rate) * 100,    1)   AS avg_return_rate_pct,
+    ROUND(AVG(avg_prep_time_hours),  1)   AS avg_prep_time_hours,
+    ROUND(AVG(avg_transit_time_hours),1)  AS avg_transit_time_hours,
+    ROUND(AVG(avg_distance_to_nearest_dc_miles), 0) AS avg_dc_distance_miles,
+    ROUND(AVG(session_conversion_rate) * 100, 1)    AS avg_conversion_rate_pct,
+    ROUND(AVG(cancel_rate) * 100,    1)   AS avg_cancel_rate_pct,
+    ROUND(AVG(age),                  0)   AS avg_age,
+    APPROX_TOP_COUNT(gender,              1)[OFFSET(0)].value AS dominant_gender,
+    APPROX_TOP_COUNT(dominant_category,   1)[OFFSET(0)].value AS top_category,
+    APPROX_TOP_COUNT(dominant_department, 1)[OFFSET(0)].value AS top_department,
+    APPROX_TOP_COUNT(dominant_traffic_source, 1)[OFFSET(0)].value AS top_traffic_source,
+    APPROX_TOP_COUNT(country,             1)[OFFSET(0)].value AS top_country,
+    ROUND(AVG(nearest_centroid_distance), 4) AS avg_centroid_distance
+  FROM ${ref("customer_segment_predictions")}
+  GROUP BY centroid_id
+)
+
+SELECT
+  centroid_id,
+  customer_count,
+  ROUND(100.0 * customer_count / SUM(customer_count) OVER (), 1) AS pct_of_total,
+
+  -- Auto-derived persona label based on composite RFM + return profile.
+  -- Update thresholds after inspecting actual centroid values from a live run.
+  CASE
+    WHEN avg_lifetime_value_usd  > 500  AND avg_return_rate_pct < 10 THEN 'High-Value Loyalists'
+    WHEN avg_lifetime_value_usd  > 500  AND avg_return_rate_pct > 25 THEN 'Big Spenders / High Returners'
+    WHEN avg_order_frequency     > 5    AND avg_lifetime_value_usd < 200 THEN 'Frequent Budget Shoppers'
+    WHEN avg_recency_days        > 180  AND avg_order_frequency < 3     THEN 'Lapsed Customers'
+    WHEN avg_conversion_rate_pct < 5    AND avg_cancel_rate_pct > 20    THEN 'Window Shoppers'
+    ELSE CONCAT('Cluster ', CAST(centroid_id AS STRING))
+  END                                                         AS persona_label,
+
+  avg_recency_days,
+  avg_order_frequency,
+  avg_lifetime_value_usd,
+  avg_order_value_usd,
+  avg_return_rate_pct,
+  avg_prep_time_hours,
+  avg_transit_time_hours,
+  avg_dc_distance_miles,
+  avg_conversion_rate_pct,
+  avg_cancel_rate_pct,
+  avg_age,
+  dominant_gender,
+  top_category,
+  top_department,
+  top_traffic_source,
+  top_country,
+  avg_centroid_distance
+
+FROM cluster_stats
+ORDER BY avg_lifetime_value_usd DESC

@@ -1,0 +1,69 @@
+config {
+  type: "view",
+  schema: "thelook_intermediate",
+  name: "int_customer_order_facts",
+  description: "Order-grain denormalization joining order headers, line items, inventory, and product metadata. One row per order_item enriched with logistics context.",
+  tags: ["intermediate", "orders"],
+  columns: {
+    order_item_id:          "PK — unique line item.",
+    order_id:               "Parent order identifier.",
+    user_id:                "Customer FK.",
+    product_id:             "Product FK.",
+    product_category:       "Top-level product category.",
+    product_brand:          "Product brand.",
+    product_department:     "Merchandising department (Men / Women / Kids).",
+    dc_id:                  "Distribution center that fulfilled this item.",
+    dc_name:                "Distribution center name.",
+    dc_latitude:            "DC latitude.",
+    dc_longitude:           "DC longitude.",
+    sale_price:             "Revenue recognized for this line item (USD).",
+    cost:                   "Unit procurement cost (USD).",
+    gross_margin_pct:       "Item-level gross margin percentage.",
+    is_item_returned:       "TRUE if this line item was returned.",
+    order_status_category:  "Simplified order lifecycle bucket.",
+    prep_time_hours:        "Hours from order placement to shipment.",
+    transit_time_hours:     "Hours from shipment to delivery.",
+    order_created_at:       "Order placement timestamp.",
+    order_year:             "Calendar year of order.",
+    order_month:            "Calendar month of order."
+  }
+}
+
+SELECT
+  oi.order_item_id,
+  oi.order_id,
+  oi.user_id,
+  oi.product_id,
+
+  -- Product / inventory attributes
+  inv.product_category,
+  inv.product_brand,
+  inv.product_department,
+  inv.product_distribution_center_id  AS dc_id,
+  dc.dc_name,
+  dc.dc_latitude,
+  dc.dc_longitude,
+  inv.gross_margin_pct,
+
+  -- Financials
+  oi.sale_price,
+  inv.cost,
+
+  -- Return flag at item grain
+  oi.is_returned                       AS is_item_returned,
+
+  -- Order header context
+  o.order_status_category,
+  o.prep_time_hours,
+  o.transit_time_hours,
+  o.created_at                         AS order_created_at,
+  o.order_year,
+  o.order_month
+
+FROM ${ref("stg_order_items")}    AS oi
+INNER JOIN ${ref("stg_orders")}   AS o
+  ON oi.order_id = o.order_id
+LEFT JOIN ${ref("stg_inventory_items")} AS inv
+  ON oi.inventory_item_id = inv.inventory_item_id
+LEFT JOIN ${ref("stg_distribution_centers")} AS dc
+  ON inv.product_distribution_center_id = dc.dc_id

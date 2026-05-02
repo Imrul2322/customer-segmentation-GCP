@@ -1,0 +1,7 @@
+{
+  "defaultSchema": "thelook_dataform",
+  "assertionSchema": "thelook_dataform_assertions",
+  "warehouse": "bigquery",
+  "defaultDatabase": "your-gcp-project-id",
+  "defaultLocation": "US"
+}

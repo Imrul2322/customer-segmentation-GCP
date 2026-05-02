@@ -1,0 +1,21 @@
+# Dataform compile artifacts
+.dataform/
+node_modules/
+
+# Google Cloud credentials — never commit service account keys
+*.json
+!dataform.json
+service_account*.json
+*-credentials.json
+application_default_credentials.json
+
+# Environment-specific overrides
+.env
+.env.*
+
+# macOS metadata
+.DS_Store
+
+# IDE
+.vscode/
+.idea/

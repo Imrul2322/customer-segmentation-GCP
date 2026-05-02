@@ -1,0 +1,48 @@
+config {
+  type: "view",
+  schema: "thelook_staging",
+  name: "stg_users",
+  description: "Cleaned and typed customer records. Excludes test/null records and coerces coordinate columns to FLOAT64.",
+  tags: ["staging", "customers"],
+  columns: {
+    user_id:         "Surrogate key for the customer.",
+    email:           "Customer email address (PII — mask before sharing outside warehouse).",
+    age:             "Customer age in years at registration.",
+    gender:          "Self-reported gender from registration form.",
+    country:         "ISO country name from shipping address.",
+    state:           "US state or international province.",
+    city:            "City from shipping address.",
+    latitude:        "Shipping address latitude in decimal degrees.",
+    longitude:       "Shipping address longitude in decimal degrees.",
+    traffic_source:  "Acquisition channel that drove the registration event.",
+    created_at:      "UTC timestamp of account creation.",
+    age_bucket:      "Ordinal age cohort for segment labeling."
+  }
+}
+
+SELECT
+  id                                    AS user_id,
+  email,
+  age,
+  gender,
+  country,
+  state,
+  city,
+  CAST(latitude  AS FLOAT64)            AS latitude,
+  CAST(longitude AS FLOAT64)            AS longitude,
+  traffic_source,
+  created_at,
+  CASE
+    WHEN age < 25               THEN '18-24'
+    WHEN age BETWEEN 25 AND 34  THEN '25-34'
+    WHEN age BETWEEN 35 AND 44  THEN '35-44'
+    WHEN age BETWEEN 45 AND 54  THEN '45-54'
+    ELSE                             '55+'
+  END                                   AS age_bucket
+FROM ${ref("users")}
+WHERE
+  id        IS NOT NULL
+  AND email IS NOT NULL
+  AND latitude  IS NOT NULL
+  AND longitude IS NOT NULL
+  AND age   BETWEEN 18 AND 90

@@ -1,0 +1,78 @@
+config {
+  type: "view",
+  schema: "thelook_intermediate",
+  name: "int_customer_session_facts",
+  description: "Session-aggregated clickstream metrics per user. Captures browse-to-buy conversion behavior and cart abandonment signals.",
+  tags: ["intermediate", "clickstream"],
+  columns: {
+    user_id:              "Customer FK.",
+    total_sessions:       "Distinct session count attributed to this user.",
+    total_events:         "Total page/product/cart events across all sessions.",
+    purchase_events:      "Count of purchase events fired by this user.",
+    cancel_events:        "Count of cancel/exit events fired by this user.",
+    session_conversion_rate: "purchase_events / total_sessions — browse-to-buy rate.",
+    cancel_rate:          "cancel_events / total_events — intent-abandonment signal.",
+    dominant_traffic_source: "Most frequent acquisition channel across all sessions.",
+    dominant_browser:     "Most frequently used browser."
+  }
+}
+
+WITH session_agg AS (
+  SELECT
+    user_id,
+    COUNT(DISTINCT session_id)                          AS total_sessions,
+    COUNT(*)                                            AS total_events,
+    COUNTIF(is_purchase)                                AS purchase_events,
+    COUNTIF(is_cancel)                                  AS cancel_events
+  FROM ${ref("stg_events")}
+  WHERE user_id IS NOT NULL
+  GROUP BY user_id
+),
+
+-- MODE() equivalent via ARRAY_AGG for dominant categorical features
+dominant_source AS (
+  SELECT
+    user_id,
+    ARRAY_AGG(traffic_source ORDER BY src_cnt DESC LIMIT 1)[OFFSET(0)] AS dominant_traffic_source
+  FROM (
+    SELECT
+      user_id,
+      traffic_source,
+      COUNT(*) AS src_cnt
+    FROM ${ref("stg_events")}
+    WHERE user_id IS NOT NULL AND traffic_source IS NOT NULL
+    GROUP BY user_id, traffic_source
+  )
+  GROUP BY user_id
+),
+
+dominant_browser AS (
+  SELECT
+    user_id,
+    ARRAY_AGG(browser ORDER BY br_cnt DESC LIMIT 1)[OFFSET(0)] AS dominant_browser
+  FROM (
+    SELECT
+      user_id,
+      browser,
+      COUNT(*) AS br_cnt
+    FROM ${ref("stg_events")}
+    WHERE user_id IS NOT NULL AND browser IS NOT NULL
+    GROUP BY user_id, browser
+  )
+  GROUP BY user_id
+)
+
+SELECT
+  sa.user_id,
+  sa.total_sessions,
+  sa.total_events,
+  sa.purchase_events,
+  sa.cancel_events,
+  SAFE_DIVIDE(sa.purchase_events, sa.total_sessions) AS session_conversion_rate,
+  SAFE_DIVIDE(sa.cancel_events,   sa.total_events)   AS cancel_rate,
+  ds.dominant_traffic_source,
+  db.dominant_browser
+
+FROM session_agg          AS sa
+LEFT JOIN dominant_source AS ds USING (user_id)
+LEFT JOIN dominant_browser AS db USING (user_id)

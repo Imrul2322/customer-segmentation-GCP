@@ -1,0 +1,35 @@
+config {
+  type: "view",
+  schema: "thelook_staging",
+  name: "stg_events",
+  description: "Clickstream events cleaned and bucketed for behavioral feature engineering.",
+  tags: ["staging", "clickstream"],
+  columns: {
+    event_id:       "Unique event identifier.",
+    user_id:        "FK to stg_users.user_id (NULL for anonymous sessions).",
+    session_id:     "Browser session grouping key.",
+    event_type:     "Normalized event type: page, product, cart, purchase, cancel.",
+    traffic_source: "Acquisition channel for this session.",
+    browser:        "Browser agent string.",
+    created_at:     "UTC timestamp of the event.",
+    is_purchase:    "Convenience flag: TRUE when event_type = 'purchase'.",
+    is_cancel:      "Convenience flag: TRUE when event_type = 'cancel'."
+  }
+}
+
+SELECT
+  id                             AS event_id,
+  user_id,
+  session_id,
+  LOWER(event_type)              AS event_type,
+  traffic_source,
+  browser,
+  created_at,
+  LOWER(event_type) = 'purchase' AS is_purchase,
+  LOWER(event_type) = 'cancel'   AS is_cancel
+
+FROM ${ref("events")}
+WHERE
+  id         IS NOT NULL
+  AND session_id IS NOT NULL
+  AND created_at IS NOT NULL

@@ -1,0 +1,71 @@
+-- Declare all raw source tables from the public TheLook eCommerce dataset.
+-- Dataform tracks these as external references so downstream .sqlx files can
+-- use ref() and Dataform's lineage graph remains accurate.
+
+config {
+  type: "declaration",
+  database: "bigquery-public-data",
+  schema: "thelook_ecommerce",
+  name: "users",
+  description: "Customer demographics, registration details, and shipping coordinates."
+}
+
+---
+
+config {
+  type: "declaration",
+  database: "bigquery-public-data",
+  schema: "thelook_ecommerce",
+  name: "orders",
+  description: "Order header records including status lifecycle timestamps."
+}
+
+---
+
+config {
+  type: "declaration",
+  database: "bigquery-public-data",
+  schema: "thelook_ecommerce",
+  name: "order_items",
+  description: "Line-item grain: each row is one product within one order."
+}
+
+---
+
+config {
+  type: "declaration",
+  database: "bigquery-public-data",
+  schema: "thelook_ecommerce",
+  name: "inventory_items",
+  description: "Physical inventory records linking products to distribution centers."
+}
+
+---
+
+config {
+  type: "declaration",
+  database: "bigquery-public-data",
+  schema: "thelook_ecommerce",
+  name: "products",
+  description: "Product catalogue with retail price, category, brand, and department."
+}
+
+---
+
+config {
+  type: "declaration",
+  database: "bigquery-public-data",
+  schema: "thelook_ecommerce",
+  name: "distribution_centers",
+  description: "Warehouse/DC locations with lat/lon coordinates for spatial analytics."
+}
+
+---
+
+config {
+  type: "declaration",
+  database: "bigquery-public-data",
+  schema: "thelook_ecommerce",
+  name: "events",
+  description: "Clickstream events capturing user browsing and session behavior."
+}

@@ -1,0 +1,77 @@
+config {
+  type: "operations",
+  schema: "thelook_dataform",
+  name: "customer_segmentation_model",
+  description: "Trains a BigQuery ML K-Means clustering model on the RFM + logistics + behavioral feature set from fct_customer_features. The model is replaced on each Dataform execution to stay current with the feature snapshot.",
+  tags: ["ml", "training"],
+  dependOnDependencyAssertions: true,
+  dependencies: ["fct_customer_features"]
+}
+
+-- BigQuery ML K-Means model — trains entirely inside the warehouse with no
+-- external compute. STANDARDIZE_FEATURES = TRUE applies Z-score normalization
+-- automatically, ensuring features with different scales (e.g., monetary_total_usd
+-- vs. return_rate) do not distort the Euclidean distance metric.
+--
+-- k = 5 is the starting hyperparameter (configurable via workflow_settings.yaml).
+-- Validate using the Davies-Bouldin index from ML.EVALUATE() after training;
+-- run CREATE OR REPLACE with k in {3,4,5,6,7} and compare DBI values to apply
+-- the elbow method without leaving the warehouse.
+
+CREATE OR REPLACE MODEL `${database()}.thelook_dataform.customer_segmentation_kmeans`
+OPTIONS (
+  model_type              = 'kmeans',
+  num_clusters            = ${dataform.projectConfig.vars.clustering_k},
+  standardize_features    = TRUE,
+  max_iterations          = 50,
+  early_stop              = TRUE,
+  min_relative_progress   = 0.01,
+  kmeans_init_method      = 'KMEANS++',
+  distance_type           = 'EUCLIDEAN',
+  model_registry          = 'vertex_ai',
+  vertex_ai_model_id      = 'customer-segmentation-kmeans',
+  vertex_ai_model_version_aliases = ['latest', 'dataform-managed']
+)
+AS
+SELECT
+  -- Numeric RFM features
+  recency_days,
+  frequency,
+  monetary_total_usd,
+  avg_order_value_usd,
+
+  -- Return behavior
+  return_rate,
+  total_items_purchased,
+
+  -- Logistics / operational features
+  avg_prep_time_hours,
+  avg_transit_time_hours,
+  COALESCE(avg_distance_to_nearest_dc_miles, 0.0)   AS avg_distance_to_nearest_dc_miles,
+
+  -- Product mix / value features
+  unique_categories_purchased,
+  COALESCE(avg_item_gross_margin_pct, 0.0)           AS avg_item_gross_margin_pct,
+
+  -- Behavioral / engagement features
+  total_sessions,
+  session_conversion_rate,
+  cancel_rate,
+
+  -- Demographic features for interpretability
+  age,
+
+  -- Categorical features — BQML encodes these automatically via one-hot encoding
+  gender,
+  dominant_department,
+  dominant_traffic_source,
+  age_bucket
+
+FROM ${ref("fct_customer_features")}
+WHERE
+  -- Exclude statistical outliers that would distort centroids
+  recency_days               <= 730                         -- Active within 2 years
+  AND monetary_total_usd      BETWEEN 1 AND 100000          -- Sanity-bound extreme spenders
+  AND return_rate             BETWEEN 0 AND 1
+  AND avg_prep_time_hours     BETWEEN 0 AND 720             -- Max 30-day prep
+  AND avg_transit_time_hours  BETWEEN 0 AND 720             -- Max 30-day transit

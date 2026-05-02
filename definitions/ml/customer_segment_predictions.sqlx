@@ -1,0 +1,78 @@
+config {
+  type: "table",
+  schema: "thelook_dataform",
+  name: "customer_segment_predictions",
+  description: "Applies the trained K-Means model to the full customer base and appends centroid labels. Materialized as a table so BI tools and downstream pipelines can query results without re-running inference.",
+  tags: ["ml", "predictions", "mart"],
+  bigquery: {
+    partitionBy: "DATE(cohort_date)",
+    clusterBy:   ["centroid_id", "country"]
+  },
+  dependencies: ["customer_segmentation_model"],
+  columns: {
+    user_id:               "Customer PK.",
+    centroid_id:           "K-Means cluster assignment (integer 1–k). Unlabeled — use segment_profile_view to attach persona names.",
+    nearest_centroid_distance: "Euclidean distance from this customer's feature vector to their assigned centroid — lower = more representative of the cluster.",
+    recency_days:          "RFM recency snapshot at prediction time.",
+    frequency:             "RFM frequency snapshot.",
+    monetary_total_usd:    "RFM monetary value snapshot.",
+    return_rate:           "Return rate at prediction time.",
+    avg_distance_to_nearest_dc_miles: "Logistics distance feature.",
+    age:                   "Customer age.",
+    gender:                "Customer gender.",
+    country:               "Customer country.",
+    state:                 "Customer state.",
+    age_bucket:            "Customer age cohort.",
+    dominant_category:     "Most purchased product category.",
+    dominant_department:   "Most purchased department.",
+    dominant_traffic_source: "Primary acquisition channel.",
+    cohort_date:           "Feature snapshot date for this prediction."
+  }
+}
+
+SELECT
+  feat.user_id,
+  pred.centroid_id,
+  pred.nearest_centroid_distance,
+
+  -- Re-attach raw features for BI exploration without joining back to the feature table
+  feat.recency_days,
+  feat.frequency,
+  feat.monetary_total_usd,
+  feat.avg_order_value_usd,
+  feat.return_rate,
+  feat.total_items_purchased,
+  feat.avg_prep_time_hours,
+  feat.avg_transit_time_hours,
+  feat.avg_distance_to_nearest_dc_miles,
+  feat.unique_categories_purchased,
+  feat.avg_item_gross_margin_pct,
+  feat.total_sessions,
+  feat.session_conversion_rate,
+  feat.cancel_rate,
+  feat.age,
+  feat.gender,
+  feat.country,
+  feat.state,
+  feat.age_bucket,
+  feat.dominant_category,
+  feat.dominant_department,
+  feat.dominant_traffic_source,
+  feat.cohort_date
+
+FROM
+  ML.PREDICT(
+    MODEL `${database()}.thelook_dataform.customer_segmentation_kmeans`,
+    (
+      SELECT *
+      FROM ${ref("fct_customer_features")}
+      WHERE
+        recency_days              <= 730
+        AND monetary_total_usd     BETWEEN 1 AND 100000
+        AND return_rate            BETWEEN 0 AND 1
+        AND avg_prep_time_hours    BETWEEN 0 AND 720
+        AND avg_transit_time_hours BETWEEN 0 AND 720
+    )
+  ) AS pred
+INNER JOIN ${ref("fct_customer_features")} AS feat
+  ON pred.user_id = feat.user_id
